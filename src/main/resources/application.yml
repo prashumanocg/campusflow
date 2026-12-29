@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: campusflow
+  config:
+    import: "optional:file:.env[.properties]"
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/campusflow}
+    username: ${DB_USERNAME:campusflow}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+springdoc:
+  swagger-ui:
+    tags-sorter: alpha
+
+jwt:
+  secret: ${JWT_SECRET}
+  ttl: 1h

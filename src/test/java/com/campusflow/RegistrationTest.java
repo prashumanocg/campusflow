@@ -1,0 +1,88 @@
+package com.campusflow;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.test.web.servlet.client.RestTestClient;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class RegistrationTest extends IntegrationTest {
+
+    private long club;
+    private String asha;
+    private String ravi;
+
+    @BeforeEach
+    void users() {
+        club = organizer("Club");
+        asha = studentToken(student("Asha"));
+        ravi = studentToken(student("Ravi"));
+    }
+
+    private RestTestClient.ResponseSpec cancel(long id, String token) {
+        return call(HttpMethod.DELETE, "/api/events/" + id + "/registration", token);
+    }
+
+    @Test
+    void registeringTakesASeatAndAppearsInMyRegistrations() {
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 2);
+        register(id, asha).expectStatus().isCreated().expectBody()
+                .jsonPath("$.registeredAt").exists()
+                .jsonPath("$.event.id").isEqualTo(id)
+                .jsonPath("$.event.seatsLeft").isEqualTo(1);
+
+        get("/api/me/registrations", asha).expectBody()
+                .jsonPath("$.length()").isEqualTo(1).jsonPath("$[0].event.title").isEqualTo("Talk");
+        get("/api/me/registrations", ravi).expectBody().json("[]");
+    }
+
+    @Test
+    void secondRegistrationIsRejectedEvenWhenTheEventIsFull() {
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 1);
+        register(id, asha).expectStatus().isCreated();
+        expectError(register(id, asha), 409, "ALREADY_REGISTERED");
+        expectError(register(id, ravi), 409, "EVENT_FULL");
+        assertThat(registrationCount(id)).isEqualTo(1);
+    }
+
+    @Test
+    void closedStartedAndMissingEventsAreRejected() {
+        expectError(register(event(club, "Closed", "CLOSED", TOMORROW, 5), asha), 409, "REGISTRATION_CLOSED");
+        expectError(register(event(club, "Started", "PUBLISHED", YESTERDAY, 5), asha), 409, "EVENT_STARTED");
+        expectError(register(999, asha), 404, "EVENT_NOT_FOUND");
+    }
+
+    @Test
+    void cancellingFreesTheSeatAndAllowsRegisteringAgain() {
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 1);
+        register(id, asha).expectStatus().isCreated();
+        cancel(id, asha).expectStatus().isNoContent();
+        expectError(cancel(id, asha), 404, "REGISTRATION_NOT_FOUND");
+        register(id, ravi).expectStatus().isCreated();
+        expectError(register(id, asha), 409, "EVENT_FULL");
+        cancel(id, ravi).expectStatus().isNoContent();
+        register(id, asha).expectStatus().isCreated();
+    }
+
+    @Test
+    void cancellingOnlyAffectsYourOwnRegistration() {
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 5);
+        register(id, asha).expectStatus().isCreated();
+        expectError(cancel(id, ravi), 404, "REGISTRATION_NOT_FOUND");
+        assertThat(registrationCount(id)).isEqualTo(1);
+    }
+
+    @Test
+    void cancellingWorksAfterClosingButNotAfterTheStart() {
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 5);
+        register(id, asha).expectStatus().isCreated();
+        register(id, ravi).expectStatus().isCreated();
+
+        db.sql("UPDATE events SET status = 'CLOSED'").update();
+        cancel(id, asha).expectStatus().isNoContent();
+
+        db.sql("UPDATE events SET starts_at = now() - interval '1 minute'").update();
+        expectError(cancel(id, ravi), 409, "EVENT_STARTED");
+    }
+}
