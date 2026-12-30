@@ -1,5 +1,7 @@
 package com.campusflow;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +45,19 @@ class RegistrantsTest extends IntegrationTest {
         assertThat(lines[0]).isEqualTo("fullName,email,registeredAt");
         assertThat(lines[1]).startsWith("\"Rao, \"\"Ash\"\" அஷா\",\"tricky@example.com\",2");
         assertThat(lines[2]).startsWith("\"'=HYPERLINK(1)\",\"formula@example.com\",2");
+    }
+
+    @Test
+    void csvNeutralisesTheOtherFormulaPrefixes() {
+        long club = organizer("Club");
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 5);
+        for (String name : List.of("+1+2", "-2+3", "@SUM(1)")) {
+            register(id, studentToken(student(name))).expectStatus().isCreated();
+        }
+
+        assertThat(get("/api/organizer/events/" + id + "/registrants/export", organizerToken(club))
+                .expectBody(String.class).returnResult().getResponseBody())
+                .contains("\r\n\"'+1+2\",", "\r\n\"'-2+3\",", "\r\n\"'@SUM(1)\",");
     }
 
     @Test

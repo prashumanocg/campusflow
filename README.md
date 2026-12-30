@@ -5,7 +5,7 @@ Backend for a VIT campus events platform. Students search for events, save them,
 There is no frontend. Use Swagger UI or any HTTP client.
 
 - [DESIGN.md](DESIGN.md): architecture, schema, API, decisions and assumptions
-- [AI_USE.md](AI_USE.md): how AI was used in this project
+- [AI_USE.md](AI_USE.md): AI use disclosure
 - [PROGRESS.md](PROGRESS.md): status and changes from the original design
 
 ## Stack
@@ -14,7 +14,7 @@ Java 21, Spring Boot 4.2.1 (Web MVC, Data JPA, Security), PostgreSQL 18, Flyway,
 
 ## Run it
 
-You need Docker with Compose.
+You need Docker with Compose. The commands here need a Unix shell (macOS, Linux, or WSL / Git Bash on Windows). Windows has not been tested.
 
 1. Create `.env` with a freshly generated signing key:
 
@@ -35,6 +35,8 @@ You need Docker with Compose.
    ```
 
 4. Open Swagger UI at <http://localhost:8080/swagger-ui.html>.
+
+If port 5432 or 8080 is already in use (a local PostgreSQL often takes 5432), add `DB_PORT=5433` or `APP_PORT=8081` to `.env` and run step 2 again. With a different `APP_PORT`, use that port in the Swagger URL. If the app container exits, `docker compose logs app` shows why.
 
 Stop with `docker compose down`. Add `-v` to delete the database as well.
 
@@ -60,14 +62,16 @@ Signup only creates students. Organizer accounts come from the seed script or fr
 |---|---|---|---|
 | `JWT_SECRET` | yes | | Key that signs access tokens, at least 32 bytes. The app will not start without it. |
 | `DB_PASSWORD` | yes | | Database password |
-| `DB_URL` | no | `jdbc:postgresql://localhost:5432/campusflow` | JDBC URL. Compose sets its own. |
+| `DB_URL` | no | `jdbc:postgresql://localhost:${DB_PORT}/campusflow` | JDBC URL. Compose sets its own. |
 | `DB_USERNAME` | no | `campusflow` | Database user. Compose sets its own. |
+| `DB_PORT` | no | `5432` | Port PostgreSQL gets on your machine |
+| `APP_PORT` | no | `8080` | Port the app gets on your machine |
 
 `.env` is ignored by Git.
 
 ## Run without the app container
 
-This needs JDK 21. Maven is downloaded by the wrapper, and the app reads `.env` from the project folder.
+This needs JDK 21. Maven is downloaded by the wrapper, and the app reads `.env` from the project folder. Run this way, it only accepts connections from your own computer.
 
 ```bash
 docker compose up -d --wait db
@@ -77,7 +81,7 @@ docker compose up -d --wait db
 ./mvnw spring-boot:run
 ```
 
-If the full stack is already running, stop its app first with `docker compose stop app`, since both use port 8080.
+If the full stack is already running, stop its app first with `docker compose stop app`, since both use the same port.
 
 ## Tests
 

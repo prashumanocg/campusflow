@@ -52,13 +52,23 @@ class ConcurrencyTest extends IntegrationTest {
 
     @RepeatedTest(3)
     void fiftyStudentsCannotOverbookTenSeats() throws Exception {
-        long id = event(organizer("Club"), "Popular", "PUBLISHED", TOMORROW, 10);
+        fiftyStudentsCompeteFor(10);
+    }
+
+    /** Ten seats equals the default connection pool, so that test can pass without the lock. One seat rarely can. */
+    @RepeatedTest(3)
+    void fiftyStudentsCompetingForTheLastSeatGetOnlyOne() throws Exception {
+        fiftyStudentsCompeteFor(1);
+    }
+
+    private void fiftyStudentsCompeteFor(int seats) throws Exception {
+        long id = event(organizer("Club"), "Popular", "PUBLISHED", TOMORROW, seats);
 
         List<Integer> statuses = together(studentsRegistering(50, id));
 
-        assertThat(Collections.frequency(statuses, 201)).isEqualTo(10);
-        assertThat(Collections.frequency(statuses, 409)).isEqualTo(40);
-        assertThat(registrationCount(id)).isEqualTo(10);
+        assertThat(Collections.frequency(statuses, 201)).isEqualTo(seats);
+        assertThat(Collections.frequency(statuses, 409)).isEqualTo(50 - seats);
+        assertThat(registrationCount(id)).isEqualTo(seats);
     }
 
     @Test

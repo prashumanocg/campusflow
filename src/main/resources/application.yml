@@ -4,13 +4,25 @@ spring:
   config:
     import: "optional:file:.env[.properties]"
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/campusflow}
+    url: ${DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/campusflow}
     username: ${DB_USERNAME:campusflow}
     password: ${DB_PASSWORD}
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+  jackson:
+    # By default 1.9 is cut to 1, and the number 1 is read as the second enum constant.
+    deserialization:
+      accept-float-as-int: false
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+
+server:
+  # Only this computer can connect. The Dockerfile overrides it, because Docker forwards the port.
+  address: 127.0.0.1
+  port: ${APP_PORT:8080}
 
 springdoc:
   swagger-ui:

@@ -122,9 +122,11 @@ Base path is `/api`. Bodies are JSON and times are ISO-8601 in UTC, for example 
 
 Every endpoint except signup and login needs `Authorization: Bearer <token>`. These responses apply throughout and are not repeated in the tables:
 
-- `401 UNAUTHENTICATED` when the token is missing, invalid or expired
+- `401 UNAUTHENTICATED` when the token is missing, invalid or expired, or its user no longer exists
 - `403 FORBIDDEN` when the token is valid but the role is wrong
 - `400` when the body or a parameter fails validation
+
+Signup and login need no token, but an invalid one is still rejected with `401`, so clients should leave the header out there.
 
 ### Auth
 
@@ -133,7 +135,7 @@ Every endpoint except signup and login needs `Authorization: Bearer <token>`. Th
 | `POST /auth/signup` | public | `email`, `password`, `fullName` | `201` `id, email, fullName, role` | `400 PASSWORD_TOO_LONG`, `409 EMAIL_TAKEN` |
 | `POST /auth/login` | public | `email`, `password` | `200` `accessToken, expiresInSeconds` | `401 BAD_CREDENTIALS` |
 
-Signup always creates a `STUDENT`. Passwords are 8 characters to 72 bytes long, since BCrypt cannot use more than 72 bytes.
+Signup always creates a `STUDENT`. Passwords must be 8 to 72 characters, otherwise the error is `VALIDATION_FAILED`. `PASSWORD_TOO_LONG` covers passwords within that limit that take more than 72 bytes, which BCrypt cannot use. Letters such as `é` take two bytes each.
 
 ### Browsing
 
@@ -172,7 +174,7 @@ Saving twice, or unsaving something that was not saved, still returns `204`. The
 | `GET /organizer/events/{id}/registrants` | ORGANIZER, owner | | `200` list of `fullName, email, registeredAt` | `404` |
 | `GET /organizer/events/{id}/registrants/export` | ORGANIZER, owner | | `200` `text/csv` download, same columns | `404` |
 
-Event fields: `title, description, category, venue, startsAt, endsAt, capacity`. All are required, `startsAt` must be in the future and `endsAt` must be after it.
+Event fields: `title, description, category, venue, startsAt, endsAt, capacity`. All are required, `startsAt` must be in the future and `endsAt` must be after it. A fractional `capacity` or a number in place of a category name is rejected as `400 BAD_REQUEST` instead of being converted. `EVENT_STARTED` on `PUT` applies to published and closed events. A draft whose start time has passed can still be edited, since nobody has seen it.
 
 `404` in this table is always `EVENT_NOT_FOUND`, and it covers both "no such event" and "not your event".
 
@@ -189,7 +191,7 @@ Errors use Spring's `ProblemDetail` (the RFC 9457 standard) plus a `code` that a
 }
 ```
 
-Validation errors have the code `VALIDATION_FAILED`. When specific fields are at fault, an extra `errors` object maps each one to its message; an event that ends before it starts is reported under `timeRange`. Errors that Spring detects itself, such as unreadable JSON or an unknown path, use the name of the HTTP status as their code: `BAD_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`. An unexpected failure returns `500 INTERNAL_ERROR` with a generic message; the details go to the log only.
+Validation errors have the code `VALIDATION_FAILED`. When specific fields are at fault, an extra `errors` object maps each one to its message; an event that ends before it starts is reported under `timeRange`. Errors that Spring detects itself, such as unreadable JSON or an unknown path, use the name of the HTTP status as their code: `BAD_REQUEST`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`. A few malformed URLs, such as `/api/events//1`, are refused by Spring Security or Tomcat before they reach the application, and get their default `400` response without a `code`. An unexpected failure returns `500 INTERNAL_ERROR` with a generic message; the details go to the log only. The one exception is a database outage: the user lookup during the token check fails first, and the `500` has Spring's default body.
 
 ## 5. Preventing overbooking
 
@@ -240,10 +242,11 @@ The lock already makes the "already registered" check reliable. The `UNIQUE (eve
 
 - **Passwords** are hashed with BCrypt.
 - **Login** returns a JWT signed with HMAC-SHA256. It holds the user id, the role and an expiry one hour away. The signing key comes from the `JWT_SECRET` environment variable, and the app refuses to start if it is missing or shorter than 32 bytes.
-- **Token checking** uses Spring Security's own JWT support (`oauth2-resource-server`), not a hand-written filter.
+- **Token checking** uses Spring Security's own JWT support (`oauth2-resource-server`), not a hand-written filter. One check is added to it: the user in the token must still exist. That costs one primary key lookup per request, and without it a deleted user's token would keep working until it expired.
 - **Role check:** one rule covers everything under `/api/organizer/**`. A new organizer endpoint is protected as soon as its path starts with that prefix.
 - **Ownership check:** organizer queries search by event id and organizer id together, so another organizer's event is simply not found.
 - **CSRF protection is off.** CSRF attacks rely on browsers attaching cookies automatically, and this API reads its token from a header instead.
+- **Network:** the app listens on `127.0.0.1` by default, because the demo passwords are public. The Docker image listens on all of the container's addresses, and Compose publishes the port on `127.0.0.1` only.
 - **CSV export:** spreadsheet programs run cells that begin with `=`, `+`, `-` or `@` as formulas. A student could sign up with such a name, so those cells are prefixed with `'` before export.
 
 ## 7. Key decisions
@@ -283,12 +286,12 @@ The lock already makes the "already registered" check reliable. The `UNIQUE (eve
 
 ## 9. Testing
 
-Integration tests send real HTTP requests to the running application with a PostgreSQL container behind it. The list of endpoints for the token and role checks is read from Spring at run time, so a new endpoint is covered automatically.
+Integration tests send real HTTP requests to the running application with a PostgreSQL container behind it. The list of endpoints for the token and role checks is read from Spring at run time. The tests also state how many endpoints they expect, so adding one that needs a token fails the test until someone updates the count.
 
 | Area | What is checked |
 |---|---|
-| Overbooking | 50 students register at the same moment for 10 seats: exactly 10 succeed, 40 get `EVENT_FULL`, and the table has 10 rows |
-| Duplicates | one student sends the same registration many times at once: exactly one row exists |
+| Overbooking | 50 students register at the same moment for 10 seats: exactly 10 succeed, 40 get `409`, and the table has 10 rows. The same test runs with a single seat |
+| Duplicates | one student sends the same registration many times at once: exactly one row exists. A direct SQL insert shows that the database refuses a duplicate too |
 | Capacity edit during registration | the count never ends above the capacity |
 | Other races | cancelling, saving and signing up many times at once never causes a `500` |
 | Roles | every organizer endpoint returns `401` without a token and `403` for a student |
@@ -297,9 +300,9 @@ Integration tests send real HTTP requests to the running application with a Post
 | Lifecycle | invalid status changes, closed events and started events are rejected |
 | Cancel | the seat is freed and the student can register again |
 | CSV | commas, quotes and formula-like names are written safely |
-| Auth | duplicate email, wrong password, expired token, tampered token |
+| Auth | duplicate email, wrong password, expired token, tampered token, token of a deleted user |
 
-The concurrency tests were also run with each row lock removed, to confirm that they can fail. Without the lock in `register`, an event with 10 seats ended up with as many as 18 registrations.
+The concurrency tests were also run with each row lock removed, to confirm that they can fail. Without the lock in `register`, an event with 10 seats ended up with as many as 18 registrations, and an event with one seat ended up with 10. The one-seat test is the more reliable of the two: the app opens 10 database connections by default, so only about 10 requests run at once, and those can fill 10 seats exactly without showing the bug.
 
 ## 10. Out of scope
 

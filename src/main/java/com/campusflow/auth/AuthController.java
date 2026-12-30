@@ -25,7 +25,7 @@ class AuthController {
 
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Create a student account", description = "Errors: 409 EMAIL_TAKEN")
+    @Operation(summary = "Create a student account", description = "Errors: 400 PASSWORD_TOO_LONG, 409 EMAIL_TAKEN")
     UserResponse signup(@Valid @RequestBody SignupRequest request) {
         return authService.signup(request);
     }

@@ -1,6 +1,7 @@
 package com.campusflow;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -91,5 +92,25 @@ class AuthTest extends IntegrationTest {
         String forged = student[0] + "." + organizer[1] + "." + student[2];
         expectError(get("/api/organizer/events", forged), 401, "UNAUTHENTICATED");
         expectError(get("/api/events", "not-a-token"), 401, "UNAUTHENTICATED");
+    }
+
+    @Test
+    void tokenOfAUserWhoNoLongerExistsIsRejected() {
+        long eventId = event(organizer("Club"), "Hackathon", "PUBLISHED", TOMORROW, 10);
+        long asha = student("Asha");
+        long oldClub = organizer("OldClub");
+        String student = studentToken(asha);
+        String organizer = organizerToken(oldClub);
+        get("/api/me/registrations", student).expectStatus().isOk();
+        get("/api/organizer/events", organizer).expectStatus().isOk();
+
+        db.sql("DELETE FROM users WHERE id IN (:ids)").param("ids", List.of(asha, oldClub)).update();
+
+        expectError(register(eventId, student), 401, "UNAUTHENTICATED");
+        expectError(call(HttpMethod.PUT, "/api/events/" + eventId + "/save", student), 401, "UNAUTHENTICATED");
+        expectError(get("/api/me/registrations", student), 401, "UNAUTHENTICATED");
+        expectError(call(HttpMethod.POST, "/api/organizer/events", organizer, eventBody("Ghost event", 10)),
+                401, "UNAUTHENTICATED");
+        expectError(get("/api/organizer/events", organizer), 401, "UNAUTHENTICATED");
     }
 }

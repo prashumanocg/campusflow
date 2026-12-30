@@ -3,6 +3,7 @@ package com.campusflow.common;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.hibernate.exception.ConstraintViolationException;
 import org.hibernate.exception.DataException;
 import org.slf4j.Logger;
@@ -44,6 +45,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return respond(ErrorCode.FORBIDDEN);
     }
 
+    /** Tomcat throws this for a query string it cannot decode, such as a % without two hex digits. */
+    @ExceptionHandler
+    ResponseEntity<ProblemDetail> handleUnreadableParameter(InvalidParameterException ex) {
+        return respond(ErrorCode.VALIDATION_FAILED);
+    }
+
     /** The services check these rules first. This covers requests that race past those checks. */
     @ExceptionHandler
     ResponseEntity<ProblemDetail> handleDatabaseRejection(DataIntegrityViolationException ex) {
@@ -53,6 +60,9 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                     return respond(ErrorCode.EMAIL_TAKEN);
                 case "uq_registrations_event_student":
                     return respond(ErrorCode.ALREADY_REGISTERED);
+                // Times less than a microsecond apart pass validation but are stored as equal.
+                case "ck_events_times":
+                    return respond(ErrorCode.VALIDATION_FAILED);
                 default:
                     break;
             }

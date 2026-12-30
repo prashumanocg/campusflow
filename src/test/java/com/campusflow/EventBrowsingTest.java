@@ -79,6 +79,8 @@ class EventBrowsingTest extends IntegrationTest {
         expectError(get("/api/events?category=NOPE", student), 400, "BAD_REQUEST");
         expectError(get("/api/events/abc", student), 400, "BAD_REQUEST");
         expectError(get("/api/events?q=%00", student), 400, "VALIDATION_FAILED");
+        // Not UTF-8. Tomcat refuses it before the controller runs.
+        expectError(get("/api/events?q=%FF", student), 400, "VALIDATION_FAILED");
     }
 
     @Test

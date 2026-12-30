@@ -20,7 +20,7 @@ class AccessControlTest extends IntegrationTest {
     @Qualifier("requestMappingHandlerMapping")
     private RequestMappingHandlerMapping mappings;
 
-    /** Read from Spring rather than typed out, so a new endpoint is covered without editing this test. */
+    /** Read from Spring rather than typed out. A new secured endpoint fails the hasSize counts until they are updated. */
     private List<Endpoint> endpoints() {
         return mappings.getHandlerMethods().keySet().stream()
                 .flatMap(info -> info.getPatternValues().stream()

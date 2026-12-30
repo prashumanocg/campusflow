@@ -71,6 +71,38 @@ class OrganizerEventTest extends IntegrationTest {
     }
 
     @Test
+    void capacityAboveTheLimitIsRejected() {
+        call(HttpMethod.POST, EVENTS, organizer, eventBody("Too big", 5001)).expectStatus().isBadRequest().expectBody()
+                .jsonPath("$.errors.capacity").exists();
+    }
+
+    /** Java keeps nanoseconds, PostgreSQL only microseconds, so these two times are stored as the same one. */
+    @Test
+    void timesThatAreEqualOnceStoredAre400() {
+        Map<String, Object> body = eventBody("Instant", 10);
+        body.put("startsAt", TOMORROW.plusNanos(100).toString());
+        body.put("endsAt", TOMORROW.plusNanos(200).toString());
+        expectError(call(HttpMethod.POST, EVENTS, organizer, body), 400, "VALIDATION_FAILED");
+        String existing = EVENTS + "/" + event(club, "Draft", "DRAFT", TOMORROW, 10);
+        expectError(call(HttpMethod.PUT, existing, organizer, body), 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    void numbersAreNotSilentlyConverted() {
+        for (double capacity : new double[] {5000.9, 1.9}) {
+            Map<String, Object> body = eventBody("Fraction", 10);
+            body.put("capacity", capacity);
+            expectError(call(HttpMethod.POST, EVENTS, organizer, body), 400, "BAD_REQUEST");
+        }
+        // Without this, Jackson reads a number as the position of an enum constant.
+        for (Object category : new Object[] {1, "1"}) {
+            Map<String, Object> body = eventBody("Ordinal", 10);
+            body.put("category", category);
+            expectError(call(HttpMethod.POST, EVENTS, organizer, body), 400, "BAD_REQUEST");
+        }
+    }
+
+    @Test
     void unreadableOrUnstorableBodiesAre400() {
         Map<String, Object> badCategory = eventBody("Bad", 10);
         badCategory.put("category", "NOPE");
@@ -96,6 +128,8 @@ class OrganizerEventTest extends IntegrationTest {
     void startedEventsAreFrozenButAnOutdatedDraftCanBeFixed() {
         String started = EVENTS + "/" + event(club, "Started", "PUBLISHED", YESTERDAY, 10);
         expectError(call(HttpMethod.PUT, started, organizer, eventBody("Too late", 10)), 409, "EVENT_STARTED");
+        String startedClosed = EVENTS + "/" + event(club, "Started and closed", "CLOSED", YESTERDAY, 10);
+        expectError(call(HttpMethod.PUT, startedClosed, organizer, eventBody("Too late", 10)), 409, "EVENT_STARTED");
 
         String oldDraft = EVENTS + "/" + event(club, "Old draft", "DRAFT", YESTERDAY, 10);
         expectError(call(HttpMethod.POST, oldDraft + "/publish", organizer), 409, "EVENT_STARTED");

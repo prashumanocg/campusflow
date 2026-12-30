@@ -2,10 +2,12 @@ package com.campusflow;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.client.RestTestClient;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class RegistrationTest extends IntegrationTest {
 
@@ -22,6 +24,11 @@ class RegistrationTest extends IntegrationTest {
 
     private RestTestClient.ResponseSpec cancel(long id, String token) {
         return call(HttpMethod.DELETE, "/api/events/" + id + "/registration", token);
+    }
+
+    private void insertRegistration(long eventId, long studentId) {
+        db.sql("INSERT INTO registrations (event_id, student_id, registered_at) VALUES (:event, :student, now())")
+                .param("event", eventId).param("student", studentId).update();
     }
 
     @Test
@@ -44,6 +51,32 @@ class RegistrationTest extends IntegrationTest {
         expectError(register(id, asha), 409, "ALREADY_REGISTERED");
         expectError(register(id, ravi), 409, "EVENT_FULL");
         assertThat(registrationCount(id)).isEqualTo(1);
+    }
+
+    /** The service checks first, so only a direct insert shows that the database refuses a duplicate too. */
+    @Test
+    void theDatabaseItselfRejectsASecondRegistrationRow() {
+        long id = event(club, "Talk", "PUBLISHED", TOMORROW, 5);
+        long meera = student("Meera");
+        insertRegistration(id, meera);
+
+        assertThatThrownBy(() -> insertRegistration(id, meera))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uq_registrations_event_student");
+    }
+
+    @Test
+    void myRegistrationsIncludePastEventsInStartOrder() {
+        long meera = student("Meera");
+        insertRegistration(event(club, "Later", "PUBLISHED", TOMORROW.plusSeconds(3600), 5), meera);
+        insertRegistration(event(club, "Past", "PUBLISHED", YESTERDAY, 5), meera);
+        insertRegistration(event(club, "Soon", "PUBLISHED", TOMORROW, 5), meera);
+
+        get("/api/me/registrations", studentToken(meera)).expectBody()
+                .jsonPath("$.length()").isEqualTo(3)
+                .jsonPath("$[0].event.title").isEqualTo("Past")
+                .jsonPath("$[1].event.title").isEqualTo("Soon")
+                .jsonPath("$[2].event.title").isEqualTo("Later");
     }
 
     @Test
